@@ -1,0 +1,9 @@
+dept_id,department_name,cost_center,approved_headcount,head_employee_id
+D01,Human Resources,CC-1100,34,EMP-0001
+D02,Information Technology,CC-1200,58,EMP-0030
+D03,Finance,CC-1300,40,EMP-0082
+D04,Procurement,CC-1400,28,EMP-0119
+D05,Healthcare Quality,CC-2100,46,EMP-0145
+D06,Public Health,CC-2200,72,EMP-0183
+D07,Legal,CC-1500,16,EMP-0249
+D08,Internal Audit,CC-1600,14,EMP-0262

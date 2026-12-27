@@ -1,0 +1,12 @@
+.git
+.github
+.venv
+.env
+**/__pycache__
+.pytest_cache
+data/*.db
+data/hr_compensation.csv
+docs
+notebooks
+scripts
+tests

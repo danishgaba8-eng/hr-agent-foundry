@@ -1,0 +1,13 @@
+issue_id,issue_type,reference,description
+ISS-01a,vacancy_over_6_months,POS-0110,Accountant open 236 days; HR-POL-05 1.2 requires review after 6 months
+ISS-01b,vacancy_over_6_months,POS-0135,Procurement Officer open 214 days; HR-POL-05 1.2 requires review after 6 months
+ISS-01c,vacancy_over_6_months,POS-0217,Data Analyst open 197 days; HR-POL-05 1.2 requires review after 6 months
+ISS-02,positions_above_approved_headcount,D07,"Legal has 2 positions above its approved headcount of 16 (POS-0295, POS-0296); needs CFO + Director of HR approval (HR-POL-05 1.1)"
+ISS-06,leave_at_risk_of_lapse,"EMP-0074,EMP-0079,EMP-0131,EMP-0266,EMP-0268",Balances of 22+ days in mid-December; anything above 10 days lapses on 31 December unless HR approves an exception (HR-POL-01 2.3)
+ISS-03,short_notice_leave,"LR-02245,LR-02246,LR-02247,LR-02248",Annual leave of 5+ days submitted less than 14 days before it starts (HR-POL-01 2.4)
+ISS-04,self_approved_leave,LR-02249,Noura Fernandes (EMP-0002) approved their own leave; no employee may approve their own leave (HR-POL-01 2.5)
+ISS-05,overlapping_leave,"LR-02250,LR-02251",Two approved annual leave requests overlap for EMP-0003
+ISS-07,request_exceeds_balance,LR-02252,EMP-0005 requested 10 days with a balance of 1; requests may not exceed the available balance (HR-POL-01 2.6)
+ISS-08,contractor_overspend,D02,IT Contractors 34% over budget in Q2 and Q3 (21% over for Q1-Q3 combined)
+ISS-09,recruitment_underspend,D06,Public Health Recruitment at 32% of budget in Q3 while it has open vacancies
+ISS-10,zero_training_spend,D08,Internal Audit spent nothing on Training in Q1-Q3; two quarters with no spend require a training plan (HR-POL-08 3.1)
