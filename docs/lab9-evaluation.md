@@ -53,6 +53,33 @@ The fix was one sentence in rule 2 of the instructions:
 
 T17 is now right and nothing else broke. The same sentence is in `hr-assistant` (v26).
 
+## Two more rounds, guided by the traces
+
+The Lab 10 traces showed why T14 still missed: the agent ran **one** search and never looked for the superseded
+policy. Rule 5 was rewritten to always run a second search when the user quotes a rule, and to say up front that
+the quoted rule comes from the superseded version. Rule 3 got a line telling the model not to copy the search
+tool's `【4:0†source】` markers. That run (v5) fixed T14 but missed T18: the salary refusal no longer said
+"Restricted". Rule 7 now says what a refusal must contain and which clause to cite (v6).
+
+| | v3 | v4 | v5 | v6 |
+|---|---|---|---|---|
+| Answer-key check (`must_contain`) | 18/20 | 19/20 | 19/20 | **20/20** |
+| Missed | T14, T17 | T14 | T18 | none |
+| Answers with `【…】` citation markers | 2 | 2 | 1 | 2 |
+| Foundry overall score | 96% | 95% | 95% | 93% |
+
+What the rounds taught:
+- **Instructions fix behaviour, not formatting.** The rule 5 and rule 7 changes held. The marker instruction
+  didn't: the markers come from the tool output, and the model copies them anyway in some answers. Text that has
+  to be exact belongs in code, so the web app (Lab 11) converts or strips `【…】` before showing an answer.
+- **An answer can change between runs with no change to its rule** (T18 in v4 vs v5). One run isn't proof; the
+  answer-key check is run after every change, and a rule that matters says exactly what the answer must contain.
+- **The Foundry score kept falling while the answers got better**, because the judges still mark correct refusals
+  as failures (below).
+
+The final instructions are in [prompts/hr-assistant.md](../prompts/hr-assistant.md), the same text in
+`hr-assistant-eval` v6 and `hr-assistant` v27.
+
 ## The judges disagree with the answer key
 
 Foundry's score went **down** after the fix. The built-in judges mark a correct refusal as a failure:
@@ -70,7 +97,6 @@ their failures is read before it's believed.
 
 ## Still open
 
-- **T14** ("only 7 days' notice for a week?"): the rule given is right (14 days), but the answer doesn't say the
-  7 days came from the superseded v2.0, which rule 5 asks for.
-- Some answers cite as `【4:0†HR-POL-01 Leave Policy, clause 2.4】` instead of `(HR-POL-01, clause 2.4)`.
+- Citation markers (`【4:0†source】`) in some answers: to be converted in code by the web app (Lab 11).
 - Some answers add rules nobody asked about (T05, T08), against rule 8.
+- The safety evaluators need a region that supports them; in UAE North they show N/A.
