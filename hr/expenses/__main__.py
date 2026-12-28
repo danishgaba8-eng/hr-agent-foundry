@@ -22,8 +22,10 @@ DATA = Path("data/receipts")
 
 EXPLAIN_INSTRUCTIONS = (
     "You write a short note to an employee about their travel expense claim. You get the lines HR's checks "
-    "produced. In four to six plain sentences: what is paid in total, what was reduced or not paid and why, and "
-    "anything HR still has to check by hand. Quote each policy reference exactly as given, e.g. (HR-POL-04 3.2). "
+    "produced. In four to seven plain sentences: what is paid in total, each item that was reduced (claimed and "
+    "paid amounts) or not paid and why, and whether the claim was late. Mention a manual check only if 'For HR to "
+    "check by hand' names a receipt; if it says none, don't mention manual checks at all. "
+    "Quote each policy reference exactly as given, e.g. (HR-POL-04 3.2). "
     "Use only amounts that appear in the lines; never work out a new figure. Don't approve or promise anything "
     "beyond the lines."
 )
@@ -42,6 +44,12 @@ def render(claim: dict, report: Report) -> str:
     out.append(f"  Total paid: AED {report.total_paid:,.2f}"
                + (f"   ({len(report.to_check)} receipt(s) for HR to check)" if report.to_check else ""))
     return "\n".join(out)
+
+
+def explain_input(text: str, report: Report) -> str:
+    """What the model gets: the report, plus the manual checks spelled out so it has no gap to fill."""
+    names = ", ".join(l.item for l in report.to_check) or "none"
+    return f"{text}\n  For HR to check by hand: {names}"
 
 
 async def explain(text: str) -> str:
@@ -81,10 +89,11 @@ def main() -> None:
         for r in receipts:
             print(f"read {r.file}: {r.kind}, {r.merchant}, date {r.date}, stay {r.arrival} to {r.departure}, "
                   f"{r.currency} {r.total} (confidence {r.confidence})")
-        text = render(claim, check_claim(claim, receipts))
+        report = check_claim(claim, receipts)
+        text = render(claim, report)
         print("\n" + text + "\n")
         if args.explain:
-            print("Note to the employee:\n" + asyncio.run(explain(text)) + "\n")
+            print("Note to the employee:\n" + asyncio.run(explain(explain_input(text, report))) + "\n")
 
 
 if __name__ == "__main__":
