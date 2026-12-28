@@ -12,6 +12,8 @@ import httpx2
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
+from .tracing import note, span
+
 
 class HrTools:
     def __init__(self, url: str, token: Optional[str] = None, subscription_key: Optional[str] = None,
@@ -26,17 +28,25 @@ class HrTools:
             self.headers["X-Demo-User"] = demo_user
 
     async def call(self, tool: str, arguments: Optional[dict[str, Any]] = None) -> dict:
-        async with httpx2.AsyncClient(headers=self.headers, timeout=60) as http:
-            async with streamable_http_client(self.url, http_client=http) as streams:
-                read, write = streams[0], streams[1]
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    result = await session.call_tool(tool, arguments or {})
-        text = "".join(getattr(c, "text", "") for c in getattr(result, "content", []) or [])
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError:
-            return {"status": "error", "message": text[:500]}
+        # One span per tool call: which tool, and what the server decided (ok / denied / error).
+        # Arguments are dates and day counts, never names, so they are kept; results are not.
+        with span(f"hr_tool {tool}", **{"mcp.tool.name": tool, "mcp.server.url": self.url,
+                                         "hr.via_gateway": bool(self.headers.get("Ocp-Apim-Subscription-Key")),
+                                         **{f"hr.arg.{k}": v for k, v in (arguments or {}).items()}}):
+            async with httpx2.AsyncClient(headers=self.headers, timeout=60) as http:
+                async with streamable_http_client(self.url, http_client=http) as streams:
+                    read, write = streams[0], streams[1]
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        result = await session.call_tool(tool, arguments or {})
+            text = "".join(getattr(c, "text", "") for c in getattr(result, "content", []) or [])
+            try:
+                response = json.loads(text)
+            except json.JSONDecodeError:
+                response = {"status": "error", "message": text[:500]}
+            status = response.get("status")
+            note(**{"hr.status": status, "hr.denied_reason": response.get("reason") if status != "ok" else None})
+            return response
 
 
 def unwrap(response: dict) -> dict:

@@ -29,6 +29,7 @@ from agent_framework.foundry import FoundryChatClient
 from azure.identity import AzureCliCredential, InteractiveBrowserCredential
 
 from .hr_client import HrTools, unwrap
+from .tracing import event, note, setup_tracing, span, trace_id
 from .logic import (INTAKE_INSTRUCTIONS, approval_card, approver_problem, failed_checks, is_yes, parse_intake,
                     passes_policy)
 
@@ -122,13 +123,20 @@ def build_leave_workflow(employee: HrTools, approver_sign_in: SignIn):
     async def leave_approval(message: str, ctx: RunContext) -> str:
         request = parse_intake(await read_request(message))
         if not request.complete:
+            note(**{"hr.outcome": "needs_info", "hr.missing": list(request.missing)})
             return "To check this request I need: " + ", ".join(request.missing) + "."
 
         me = await who_is_asking()
         check = await check_policy(request.start_date, request.working_days, request.leave_type)
         card = approval_card(me, check)
+        failed_list = failed_checks(check)
+        # What the code decided, on the trace: IDs, day counts and policy references only, no names or text.
+        event("policy_check", **{"hr.employee_id": me["employee_id"], "hr.leave_type": request.leave_type,
+                                 "hr.working_days": request.working_days, "hr.passed": passes_policy(check),
+                                 "hr.failed_policies": [c["policy"] for c in failed_list]})
         if not passes_policy(check):
-            failed = "; ".join(f"{c['rule']} ({c['policy']})" for c in failed_checks(check))
+            note(**{"hr.outcome": "blocked_by_policy", "hr.failed_policies": [c["policy"] for c in failed_list]})
+            failed = "; ".join(f"{c['rule']} ({c['policy']})" for c in failed_list)
             return card + "\n\n" + await explain_refusal(card + f"\nFailed checks: {failed}")
 
         # The gate: the workflow stops here until a person answers. No model can skip or answer it.
@@ -137,11 +145,16 @@ def build_leave_workflow(employee: HrTools, approver_sign_in: SignIn):
 
         approver = await who_is_approving()
         problem = approver_problem(approver, me, check)
+        event("four_eyes_check", **{"hr.approver_expected": check["approver_id"],
+                                    "hr.approver_signed_in": approver["employee_id"], "hr.passed": not problem})
         if problem:
+            note(**{"hr.outcome": "wrong_approver"})
             return f"Not decided: {problem} The request is still waiting for its approver."
         if not is_yes(answer):
+            note(**{"hr.outcome": "declined", "hr.approver_id": approver["employee_id"]})
             return (f"{approver['full_name']} did not approve this request "
                     f"({check['working_days']} day(s) from {check['start_date']}). Please talk to them before asking again.")
+        note(**{"hr.outcome": "approved", "hr.approver_id": approver["employee_id"]})
         return await write_confirmation(card + f"\nApproved by: {approver['full_name']} ({approver['employee_id']})")
 
     return leave_approval
@@ -149,7 +162,9 @@ def build_leave_workflow(employee: HrTools, approver_sign_in: SignIn):
 
 async def main() -> None:
     load_env()
-    print("Northgate HR leave workflow. Describe the leave you want, or 'quit'.")
+    tracing = setup_tracing(env("FOUNDRY_PROJECT_ENDPOINT"))
+    print("Northgate HR leave workflow. Describe the leave you want, or 'quit'."
+          + (" Traces go to Foundry -> Traces." if tracing else ""))
     employee = SignIn("employee (e.g. Danish)", os.environ.get("EMPLOYEE_LOGIN_HINT")).hr_tools()
     me = unwrap(await employee.call("whoami"))
     print(f"Signed in as {me['full_name']} ({me['employee_id']}, {me['role_in_system']}). "
@@ -160,16 +175,23 @@ async def main() -> None:
         if message.lower() in {"quit", "exit", ""}:
             return
         wf = build_leave_workflow(employee, approver).build()      # one built workflow per request
-        result = await wf.run(message)
-        pending = result.get_request_info_events()
-        if pending:
-            data = getattr(pending[0], "data", None) or {}
-            print("\n" + (data.get("card") if isinstance(data, dict) else str(data)))
-            answer = input(f"\nApprover ({data.get('approver_id', '?') if isinstance(data, dict) else '?'}): "
-                           "approve? yes/no: ")
-            result = await wf.run(responses={APPROVAL_REQUEST_ID: answer})
-        outputs = result.get_outputs()
-        print("\nHR:", outputs[-1] if outputs else result.text or f"(finished: {result.get_final_state()})")
+        # One trace per request, covering both runs: before the approval pause and after the answer.
+        with span("leave_request", **{"hr.employee_id": me["employee_id"]}):
+            result = await wf.run(message)
+            pending = result.get_request_info_events()
+            if pending:
+                data = getattr(pending[0], "data", None) or {}
+                event("paused_for_approval",
+                      **{"hr.approver_id": data.get("approver_id") if isinstance(data, dict) else None})
+                print("\n" + (data.get("card") if isinstance(data, dict) else str(data)))
+                answer = input(f"\nApprover ({data.get('approver_id', '?') if isinstance(data, dict) else '?'}): "
+                               "approve? yes/no: ")
+                event("approver_answered")
+                result = await wf.run(responses={APPROVAL_REQUEST_ID: answer})
+            outputs = result.get_outputs()
+            print("\nHR:", outputs[-1] if outputs else result.text or f"(finished: {result.get_final_state()})")
+            if tracing and trace_id():
+                print(f"(trace {trace_id()})")
 
 
 if __name__ == "__main__":
