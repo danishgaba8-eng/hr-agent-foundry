@@ -1,0 +1,35 @@
+[
+  {
+    "claim_id": "TRV-001",
+    "employee_id": "EMP-0032",
+    "destination": "Dubai",
+    "within_gcc": true,
+    "depart": "2026-11-10",
+    "return": "2026-11-12",
+    "submitted": "2026-11-20",
+    "fx_to_aed": {
+      "AED": 1.0
+    },
+    "receipts": [
+      "R1-dubai-hotel.pdf",
+      "R2-dubai-taxi.pdf"
+    ]
+  },
+  {
+    "claim_id": "TRV-002",
+    "employee_id": "EMP-0032",
+    "destination": "London",
+    "within_gcc": false,
+    "depart": "2026-10-04",
+    "return": "2026-10-09",
+    "submitted": "2026-11-23",
+    "fx_to_aed": {
+      "GBP": 4.65
+    },
+    "receipts": [
+      "R3-london-hotel.pdf",
+      "R4-london-dinner.pdf",
+      "R5-heathrow-hotel.pdf"
+    ]
+  }
+]
