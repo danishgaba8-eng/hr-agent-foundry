@@ -19,6 +19,9 @@ In Azure:      AUTH_MODE=entra, ENTRA_TENANT_ID, ENTRA_API_CLIENT_ID set on the 
 from __future__ import annotations
 
 import logging
+import threading
+import time
+from collections import defaultdict, deque
 from typing import Any, Literal, Optional
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -98,8 +101,35 @@ def _redact(value: Any) -> Any:
     return value
 
 
-def build_server(runner: ToolRunner, authenticator: Authenticator) -> MCPServer:
-    mcp = MCPServer(name="northgate-hr", title="Northgate HR tools", version="0.2.0", instructions=INSTRUCTIONS)
+class RateLimiter:
+    """Per-user limit: at most `per_minute` tool calls in any 60 seconds for one signed-in user.
+
+    Kept in memory, which is right for one replica (max replicas is 1). The API gateway in front adds a
+    project-wide limit; this one stops a single user, or a looping agent acting for them, from using it all.
+    """
+
+    def __init__(self, per_minute: int, clock=time.monotonic):
+        self.per_minute, self.clock = per_minute, clock
+        self._calls: dict[str, deque] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def check(self, key: str) -> Optional[int]:
+        """None if the call may go ahead, else the seconds to wait."""
+        if self.per_minute <= 0:
+            return None
+        now = self.clock()
+        with self._lock:
+            calls = self._calls[key.lower()]
+            while calls and now - calls[0] >= 60:
+                calls.popleft()
+            if len(calls) >= self.per_minute:
+                return max(1, int(60 - (now - calls[0])) + 1)
+            calls.append(now)
+            return None
+
+
+def build_server(runner: ToolRunner, authenticator: Authenticator, limiter: Optional[RateLimiter] = None) -> MCPServer:
+    mcp = MCPServer(name="northgate-hr", title="Northgate HR tools", version="0.3.0", instructions=INSTRUCTIONS)
 
     def run(ctx: Context, tool: str, **args: Any) -> dict:
         headers = {k.lower(): v for k, v in (ctx.headers or {}).items()}
@@ -111,6 +141,11 @@ def build_server(runner: ToolRunner, authenticator: Authenticator) -> MCPServer:
             email = authenticator.email(token, headers.get("x-demo-user"))
         except AuthError as e:
             return {"status": "sign_in_required", "message": e.detail}
+        wait = limiter.check(email) if limiter else None
+        if wait:
+            log.warning("rate limited: %s on %s", email, tool)
+            return {"status": "rate_limited", "retry_after_seconds": wait,
+                    "message": f"Too many requests. Try again in {wait} seconds."}
         try:
             return {"status": "ok", "data": _redact(runner.run(email, tool, _clean_args(args)))}
         except (AccessDenied, UnknownUser) as e:
@@ -185,8 +220,8 @@ def build_server(runner: ToolRunner, authenticator: Authenticator) -> MCPServer:
     return mcp
 
 
-def build_app(runner: ToolRunner, authenticator: Authenticator) -> Starlette:
-    mcp = build_server(runner, authenticator)
+def build_app(runner: ToolRunner, authenticator: Authenticator, rate_limit_per_minute: int = 30) -> Starlette:
+    mcp = build_server(runner, authenticator, RateLimiter(rate_limit_per_minute))
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(_: Request):
@@ -202,7 +237,8 @@ def build_app(runner: ToolRunner, authenticator: Authenticator) -> Starlette:
 
 def app_from_settings() -> Starlette:
     from .api.main import get_authenticator, get_runner
-    return build_app(get_runner(), get_authenticator())
+    from .config import get_settings
+    return build_app(get_runner(), get_authenticator(), get_settings().mcp_rate_limit_per_minute)
 
 
 if __name__ == "__main__":

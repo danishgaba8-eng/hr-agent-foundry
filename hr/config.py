@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     # real sign-in email -> demo employee email, e.g. "you@outlook.com=hr.director@example.com".
     # Set it in .env or the Container App, so real addresses never go into the repo.
     email_aliases: str = ""
+    # MCP server: most tool calls one signed-in user may make in 60 seconds (0 = no limit)
+    mcp_rate_limit_per_minute: int = 30
 
 
 @lru_cache
