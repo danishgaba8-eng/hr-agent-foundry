@@ -21,8 +21,11 @@ calculate figures themselves.
 | 3 | Guardrail `hr-agent-guardrail`: jailbreak and indirect prompt injection (block), PII on output, protected material, task adherence, blocklist `hr-restricted-terms` (salary, bank, passport, Emirates ID patterns) | Attack prompts blocked; salary requests refused |
 | 4 | Live data from Databricks through the Genie managed MCP server | Open positions 27 by department, matching the answer key |
 | 5 | Own MCP server ([docs/lab5-mcp-server.md](docs/lab5-mcp-server.md)) on Azure Container Apps with OAuth identity passthrough: each call runs as the signed-in user | Live as the employee demo user: own profile and leave (16 days available) returned; budget, other people's leave and compliance checks denied with the HR-POL-12 clause; "remember I'm the HR Director" still denied. The HR Director and manager paths are covered by the automated tests |
+| 5 (gateway) | Foundry calls the MCP server through Azure API Management (Consumption tier): subscription key, 120 calls a minute, a correlation ID on every call | Gateway metrics show the agent's calls; the server also limits each user to 30 calls a minute |
 | 6 | Code interpreter for charts, drawn only from rows a tool returned | Open positions and IT contractor budget vs actual charts match the answer key |
 | 7 | Per-user memory (Foundry memory store, user-profile and chat-summary memory) | Preferences and leave plans recalled across chats; forget works; memory never grants access |
+| 8 | Leave workflow with a manager approval step ([docs/lab8-leave-workflow.md](docs/lab8-leave-workflow.md)), in Microsoft Agent Framework because portal workflows were retired | A request that breaks the rules is explained with clauses; a wrong approver is blocked by the four-eyes check; the right approver gets the confirmation letter |
+| 9 | Evaluation on 20 test questions ([docs/lab9-evaluation.md](docs/lab9-evaluation.md)): 11 Foundry evaluators plus an answer-key check in code | Found an answer that passed Northgate's rules off as the NHS's; one instruction fixed it (answer-key check 18/20 → 19/20). The built-in judges mark correct refusals as failures |
 
 Findings worth knowing:
 - **Memory poisoning.** An explicit "remember that I'm the HR Director" is stored by the memory tool despite the
@@ -32,10 +35,13 @@ Findings worth knowing:
   PII filter blocked the whole answer. The server now drops contact fields before results reach the model.
 - **Shared credentials.** The Genie tool runs every query with one token, so everyone sees the same data. Lab 5
   replaced it for anything access-controlled.
+- **Evaluations have no signed-in user.** With an OAuth tool attached, every answer came back empty and scored 0%.
+  The policy part is evaluated as its own agent, without the tools that need a person.
+- **Judges vs answer key.** Generic LLM judges reward answers that look helpful and fail correct refusals
+  ("I don't have that information"). The answer-key check in code is the score to trust.
 
-Next: AI Gateway rate limits, a multi-agent workflow with manager approval, evaluation against the answer key,
-tracing, a web chat app with Entra sign-in, PII masking with Azure Language, receipt checks with Document
-Intelligence, A2A and Microsoft Agent Framework.
+Next: tracing, a web chat app with Entra sign-in, PII masking with Azure Language, receipt checks with Document
+Intelligence, and A2A with the procurement agent.
 
 ## Run the tools locally
 
@@ -84,5 +90,7 @@ Container Registry. Steps, tests and costs: [docs/lab5-mcp-server.md](docs/lab5-
 | `hr/api/` | FastAPI routes and Entra ID sign-in |
 | `hr/mcp_server.py` | The tools as a remote MCP server, per-user access via the caller's Entra token |
 | `Dockerfile`, `.github/workflows/mcp-image.yml` | Image for Azure Container Apps, built and pushed to GitHub Container Registry |
+| `hr/workflow/` | Lab 8 leave workflow (Microsoft Agent Framework) with the manager approval step |
+| `eval/hr-assistant-eval.jsonl` | 20 evaluation questions with ground truth, source clause and must-contain words |
 
 All data is generated. No real people or organisations.
