@@ -36,8 +36,13 @@ def setup_tracing(project_endpoint: str) -> bool:
 
     conn = os.environ.get("APPLICATIONINSIGHTS_CONNECTION_STRING")
     if not conn:
-        with AIProjectClient(endpoint=project_endpoint, credential=AzureCliCredential()) as project:
-            conn = project.telemetry.get_application_insights_connection_string()
+        try:
+            conn = _connection_string_from_project(project_endpoint, AIProjectClient, AzureCliCredential())
+        except Exception as e:                       # tracing must never stop the workflow
+            print(f"[Tracing off: couldn't get the Application Insights connection string ({e}). "
+                  "Copy it from Azure portal -> Application Insights -> Overview -> Connection String "
+                  "into APPLICATIONINSIGHTS_CONNECTION_STRING in .env.]")
+            return False
     if not conn:
         print("[Tracing off: the Foundry project has no Application Insights connected.]")
         return False
@@ -46,6 +51,45 @@ def setup_tracing(project_endpoint: str) -> bool:
     configure_azure_monitor(connection_string=conn, resource=create_resource())
     enable_instrumentation(enable_sensitive_data=False)
     return True
+
+
+def _connection_string_from_project(project_endpoint: str, project_client_cls: Any, credential: Any) -> Optional[str]:
+    """The project's Application Insights connection string.
+
+    The SDK only hands it out when the project connects to Application Insights with a key. When the connection
+    uses Entra ID ("does not use API Key credentials"), read it from the Application Insights resource instead,
+    as the signed-in user (needs Reader on the resource).
+    """
+    with project_client_cls(endpoint=project_endpoint, credential=credential) as project:
+        try:
+            return project.telemetry.get_application_insights_connection_string()
+        except ValueError:
+            resource_id = _app_insights_resource_id(project.connections.list())
+    if not resource_id:
+        return None
+    return _arm_connection_string(resource_id, credential)
+
+
+def _app_insights_resource_id(connections: Any) -> Optional[str]:
+    """The Azure resource ID of the project's Application Insights connection, if it has one."""
+    for c in connections:
+        kind = str(getattr(c, "type", "") or getattr(c, "connection_type", "")).lower().replace("_", "")
+        target = str(getattr(c, "target", "") or "")
+        if ("appinsights" in kind or "applicationinsights" in kind) and target.lower().startswith("/subscriptions/"):
+            return target
+    return None
+
+
+def _arm_connection_string(resource_id: str, credential: Any) -> Optional[str]:
+    """Read properties.ConnectionString of an Application Insights resource through Azure Resource Manager."""
+    import json
+    import urllib.request
+
+    token = credential.get_token("https://management.azure.com/.default").token
+    url = f"https://management.azure.com{resource_id}?api-version=2020-02-02"
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.load(resp).get("properties", {}).get("ConnectionString")
 
 
 def _clean(attributes: dict[str, Any]) -> dict[str, Any]:
