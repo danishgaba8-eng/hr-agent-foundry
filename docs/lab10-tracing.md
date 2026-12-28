@@ -50,7 +50,43 @@ uv sync --group workflow
 uv run python -m hr.workflow.leave_flow
 ```
 
-Each result prints its trace ID; find it in **Build → Traces** (or Application Insights → Transaction search).
+Each result prints its trace ID. Foundry's **Build → Traces** list shows only Foundry-hosted agents, so look
+workflow traces up in **Application Insights → Logs**:
+
+```kusto
+union dependencies, traces
+| where operation_Id == '<trace id>'
+| where not(name has 'POST') and not(name startswith 'MCP send')
+| extend n = iff(itemType == 'trace', strcat('EVENT ', message), name), d = customDimensions
+| project timestamp, n, ms = round(duration, 0), d['hr.status'], d['hr.outcome'], d['hr.failed_policies']
+| order by timestamp asc
+```
+
+### A real run: a request that overlaps another one
+
+"I'd like 3 days of annual leave starting 12 January 2027" as the employee demo user. The request overlapped a
+pending one (LR-02244), so the code stopped it. Trace `9318827963030343995fa65a38d0bcd2`, 27 rows:
+
+```
+leave_request                                   7.40 s
+  invoke_workflow leave_approval                7.40 s   hr.outcome = blocked_by_policy
+    invoke_agent leave_intake                   4.13 s   chat gpt-4.1-mini, 164 input tokens
+    hr_tool whoami                              0.54 s   hr.status = ok
+    hr_tool check_leave_request                 0.53 s   hr.status = ok   (hr.arg.working_days = 3)
+    EVENT policy_check                                   hr.passed = False, hr.failed_policies = HR-POL-01 2.6
+    invoke_agent leave_explainer                2.20 s   chat gpt-4.1-mini, 318 input tokens
+```
+
+The MCP SDK and HTTP client add their own spans underneath (`MCP send tools/call`, `POST /mcp`), so a slow call
+can be traced down to the request.
+
+What it shows:
+- **The two model calls take 6.3 of the 7.4 seconds.** The decisions in code (who you are, the four policy checks)
+  take about 1 second. Reading three fields out of one sentence takes the intake agent 4.1 s, so that is the step
+  to speed up, not the rules.
+- **The decision is on the trace without anything personal.** A query over all 27 rows for the employee's name, an
+  email address, the request text or the explainer's reply found **0** matches each. The trace says which policy
+  failed and for whom (employee ID), and nothing else.
 
 ## Cost
 
