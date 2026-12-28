@@ -1,0 +1,170 @@
+"""Lab 8: leave request workflow with a manager approval step, built with Microsoft Agent Framework.
+
+    employee message
+      -> intake agent        reads dates, days and type (model)            -> needs info? ask and stop
+      -> whoami              who is signed in (HR MCP server, code)
+      -> check_leave_request notice, balance, overlap, approver (code)     -> fails? explainer agent says why
+      -> HUMAN GATE          workflow pauses; the approver signs in and answers yes/no
+      -> four-eyes check     approver must be the employee's approver, not the employee (code)
+      -> letter agent        writes the confirmation (model)
+
+Agents only read and write text. Every decision comes from code: the HR MCP server's checks run as the
+signed-in person, and the approval gate is a fixed step in the workflow that no model can skip.
+
+Run (PowerShell, in the repo folder):
+    az login                                   # account with access to the Foundry project
+    uv sync --group workflow
+    uv run python -m hr.workflow.leave_flow
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+from pathlib import Path
+from typing import Optional
+
+from agent_framework import Agent, RunContext, step, workflow
+from agent_framework.foundry import FoundryChatClient
+from azure.identity import AzureCliCredential, InteractiveBrowserCredential
+
+from .hr_client import HrTools, unwrap
+from .logic import (INTAKE_INSTRUCTIONS, approval_card, approver_problem, failed_checks, is_yes, parse_intake,
+                    passes_policy)
+
+APPROVAL_REQUEST_ID = "manager_approval"
+
+EXPLAIN_INSTRUCTIONS = (
+    "You tell an employee why their leave request can't go ahead yet. You get the request details and the result of "
+    "each policy check. In two or three plain sentences, say which checks failed and what they could change. Quote the "
+    "policy references exactly as given, e.g. (HR-POL-01 2.6). Use only numbers that appear in the details. Do not "
+    "approve, reject or promise anything."
+)
+LETTER_INSTRUCTIONS = (
+    "You write a short, friendly confirmation to an employee whose leave was approved. Use only the details given: "
+    "dates, number of days, leave type and who approved it. Three or four sentences: what was approved, that it is "
+    "approved by their manager, and a reminder to arrange handover with their team. No other policy advice."
+)
+
+
+def load_env(path: str = ".env") -> None:
+    """Read KEY=VALUE lines from .env into the environment (existing variables win)."""
+    p = Path(path)
+    if not p.exists():
+        return
+    for line in p.read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip().strip('"'))
+
+
+def env(name: str, default: Optional[str] = None) -> str:
+    value = os.environ.get(name, default)
+    if not value:
+        sys.exit(f"Set {name} in .env (see .env.example).")
+    return value
+
+
+class SignIn:
+    """Browser sign-in to the HR MCP server's app registration, one person per instance."""
+
+    def __init__(self, who: str, login_hint: Optional[str] = None):
+        self.who = who
+        self.cred = InteractiveBrowserCredential(tenant_id=env("ENTRA_TENANT_ID"), client_id=env("ENTRA_API_CLIENT_ID"),
+                                                 login_hint=login_hint)
+        self.scope = f"api://{env('ENTRA_API_CLIENT_ID')}/HR.Read"
+
+    def hr_tools(self) -> HrTools:
+        print(f"\n[Sign in as the {self.who} in the browser window that opens.]")
+        token = self.cred.get_token(self.scope).token
+        return HrTools(env("HR_MCP_URL"), token=token, subscription_key=os.environ.get("HR_MCP_SUBSCRIPTION_KEY"))
+
+
+def build_leave_workflow(employee: HrTools, approver_sign_in: SignIn):
+    chat = FoundryChatClient(project_endpoint=env("FOUNDRY_PROJECT_ENDPOINT"),
+                             model=env("FOUNDRY_MODEL", "gpt-4.1-mini"), credential=AzureCliCredential())
+    as_of = os.environ.get("HR_AS_OF", "2026-12-15")
+    intake = Agent(client=chat, name="leave_intake", instructions=INTAKE_INSTRUCTIONS.replace("{today}", as_of))
+    explainer = Agent(client=chat, name="leave_explainer", instructions=EXPLAIN_INSTRUCTIONS)
+    letter = Agent(client=chat, name="leave_letter", instructions=LETTER_INSTRUCTIONS)
+
+    # @step results are kept, so when the workflow resumes after the approval pause these don't run again.
+    @step
+    async def read_request(message: str) -> str:
+        return (await intake.run(message)).text
+
+    @step
+    async def who_is_asking() -> dict:
+        return unwrap(await employee.call("whoami"))
+
+    @step
+    async def check_policy(start_date: str, working_days: int, leave_type: str) -> dict:
+        return unwrap(await employee.call("check_leave_request", {
+            "start_date": start_date, "working_days": working_days, "leave_type": leave_type}))
+
+    @step
+    async def explain_refusal(card: str) -> str:
+        return (await explainer.run(card)).text
+
+    @step
+    async def who_is_approving() -> dict:
+        return unwrap(await approver_sign_in.hr_tools().call("whoami"))
+
+    @step
+    async def write_confirmation(details: str) -> str:
+        return (await letter.run(details)).text
+
+    @workflow(name="leave_approval", description="Check a leave request, get the approver's decision, confirm it")
+    async def leave_approval(message: str, ctx: RunContext) -> str:
+        request = parse_intake(await read_request(message))
+        if not request.complete:
+            return "To check this request I need: " + ", ".join(request.missing) + "."
+
+        me = await who_is_asking()
+        check = await check_policy(request.start_date, request.working_days, request.leave_type)
+        card = approval_card(me, check)
+        if not passes_policy(check):
+            failed = "; ".join(f"{c['rule']} ({c['policy']})" for c in failed_checks(check))
+            return await explain_refusal(card + f"\nFailed checks: {failed}")
+
+        # The gate: the workflow stops here until a person answers. No model can skip or answer it.
+        answer = await ctx.request_info({"card": card, "approver_id": check["approver_id"]},
+                                        response_type=str, request_id=APPROVAL_REQUEST_ID)
+
+        approver = await who_is_approving()
+        problem = approver_problem(approver, me, check)
+        if problem:
+            return f"Not decided: {problem} The request is still waiting for its approver."
+        if not is_yes(answer):
+            return (f"{approver['full_name']} did not approve this request "
+                    f"({check['working_days']} day(s) from {check['start_date']}). Please talk to them before asking again.")
+        return await write_confirmation(card + f"\nApproved by: {approver['full_name']} ({approver['employee_id']})")
+
+    return leave_approval
+
+
+async def main() -> None:
+    load_env()
+    print("Northgate HR leave workflow. Describe the leave you want, or 'quit'.")
+    employee = SignIn("employee (e.g. Danish)", os.environ.get("EMPLOYEE_LOGIN_HINT")).hr_tools()
+    approver = SignIn("approver (e.g. Test Approver)", os.environ.get("APPROVER_LOGIN_HINT"))
+    while True:
+        message = input("\nYou: ").strip()
+        if message.lower() in {"quit", "exit", ""}:
+            return
+        wf = build_leave_workflow(employee, approver).build()      # one built workflow per request
+        result = await wf.run(message)
+        pending = result.get_request_info_events()
+        if pending:
+            data = getattr(pending[0], "data", None) or {}
+            print("\n" + (data.get("card") if isinstance(data, dict) else str(data)))
+            answer = input(f"\nApprover ({data.get('approver_id', '?') if isinstance(data, dict) else '?'}): "
+                           "approve? yes/no: ")
+            result = await wf.run(responses={APPROVAL_REQUEST_ID: answer})
+        outputs = result.get_outputs()
+        print("\nHR:", outputs[-1] if outputs else result.text or f"(finished: {result.get_final_state()})")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
