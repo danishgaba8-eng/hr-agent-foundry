@@ -77,6 +77,26 @@ def test_contact_details_never_reach_the_model(client):
         assert "@" not in body and '"email"' not in body, name
 
 
+def test_each_user_has_their_own_rate_limit(runner):
+    auth = Authenticator("entra", TENANT, CLIENT, key_resolver=lambda _t: KEY.public_key())
+    with TestClient(build_app(runner, auth, rate_limit_per_minute=3)) as c:
+        danish = token("preferred_username", DANISH)
+        assert [call(c, "salary_band", {"grade": "G7"}, bearer=danish)["status"] for _ in range(3)] == ["ok"] * 3
+        limited = call(c, "salary_band", {"grade": "G7"}, bearer=danish)
+        assert limited["status"] == "rate_limited" and limited["retry_after_seconds"] >= 1
+        # someone else is not affected
+        assert call(c, "salary_band", {"grade": "G7"}, bearer=token("preferred_username", HR_HEAD))["status"] == "ok"
+
+
+def test_rate_limit_window_moves_on():
+    from hr.mcp_server import RateLimiter
+    now = [0.0]
+    rl = RateLimiter(2, clock=lambda: now[0])
+    assert rl.check("a") is None and rl.check("a") is None and rl.check("a")
+    now[0] = 61
+    assert rl.check("a") is None
+
+
 def test_employee_is_denied_budget_but_hr_director_is_not(client):
     denied = call(client, "budget_variance", bearer=token("preferred_username", DANISH))
     assert denied["status"] == "denied" and "HR-POL-12" in denied["reason"]
