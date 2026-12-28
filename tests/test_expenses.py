@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from hr.expenses import reader
+from hr.expenses.__main__ import explain_input
 from hr.expenses.rules import Receipt, check_claim
 
 CLAIMS = {c["claim_id"]: c for c in json.loads(Path("data/receipts/claims.json").read_text())}
@@ -92,3 +93,9 @@ def test_reader_uses_the_saved_result_instead_of_calling_the_service(tmp_path):
 
     r = NoCalls("https://res", None, tmp_path).read(Path("R3-london-hotel.pdf"))
     assert r.total == 1590.0
+
+
+def test_model_is_told_when_there_is_nothing_to_check_by_hand():
+    assert explain_input("x", _report("TRV-002")).endswith("For HR to check by hand: none")
+    r = check_claim(CLAIMS["TRV-001"], [Receipt("blurry.jpg")])
+    assert "blurry.jpg" in explain_input("x", r).splitlines()[-1]
