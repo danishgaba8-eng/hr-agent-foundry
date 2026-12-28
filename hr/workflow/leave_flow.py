@@ -1,6 +1,7 @@
 """Lab 8: leave request workflow with a manager approval step, built with Microsoft Agent Framework.
 
     employee message
+      -> PII masking         names, emails, phones, IDs replaced by labels (Azure Language + code)   Lab 13
       -> intake agent        reads dates, days and type (model)            -> needs info? ask and stop
       -> whoami              who is signed in (HR MCP server, code)
       -> check_leave_request notice, balance, overlap, approver (code)     -> fails? explainer agent says why
@@ -29,6 +30,7 @@ from agent_framework.foundry import FoundryChatClient
 from azure.identity import AzureCliCredential, InteractiveBrowserCredential
 
 from .hr_client import HrTools, unwrap
+from .pii import PiiMasker
 from .tracing import event, note, setup_tracing, span, trace_id
 from .logic import (INTAKE_INSTRUCTIONS, approval_card, approver_problem, failed_checks, is_yes, parse_intake,
                     passes_policy)
@@ -82,7 +84,7 @@ class SignIn:
         return HrTools(env("HR_MCP_URL"), token=token, subscription_key=os.environ.get("HR_MCP_SUBSCRIPTION_KEY"))
 
 
-def build_leave_workflow(employee: HrTools, approver_sign_in: SignIn):
+def build_leave_workflow(employee: HrTools, approver_sign_in: SignIn, masker: Optional[PiiMasker] = None):
     chat = FoundryChatClient(project_endpoint=env("FOUNDRY_PROJECT_ENDPOINT"),
                              model=env("FOUNDRY_MODEL", "gpt-4.1-mini"), credential=AzureCliCredential())
     as_of = os.environ.get("HR_AS_OF", "2026-12-15")
@@ -93,6 +95,16 @@ def build_leave_workflow(employee: HrTools, approver_sign_in: SignIn):
     # @step results are kept, so when the workflow resumes after the approval pause these don't run again.
     # The steps use objects captured from this function (agents, sign-ins), so each one gets an explicit name
     # and replay key: that is how Agent Framework recognises the same step when it resumes.
+    # Lab 13: the model only ever sees the masked message. Who is asking comes from whoami, not from the text.
+    @step(name="mask_message", replay_key=lambda message: "mask_message")
+    async def mask_message(message: str) -> str:
+        if masker is None:
+            return message
+        masked = await masker.mask(message)
+        event("pii_masked", **{"hr.pii_source": masked.source, "hr.pii_found": sorted(masked.found),
+                               "hr.pii_count": sum(masked.found.values())})
+        return masked.text
+
     @step(name="read_request", replay_key=lambda message: "read_request")
     async def read_request(message: str) -> str:
         return (await intake.run(message)).text
@@ -121,7 +133,7 @@ def build_leave_workflow(employee: HrTools, approver_sign_in: SignIn):
 
     @workflow(name="leave_approval", description="Check a leave request, get the approver's decision, confirm it")
     async def leave_approval(message: str, ctx: RunContext) -> str:
-        request = parse_intake(await read_request(message))
+        request = parse_intake(await read_request(await mask_message(message)))
         if not request.complete:
             note(**{"hr.outcome": "needs_info", "hr.missing": list(request.missing)})
             return "To check this request I need: " + ", ".join(request.missing) + "."
@@ -170,11 +182,13 @@ async def main() -> None:
     print(f"Signed in as {me['full_name']} ({me['employee_id']}, {me['role_in_system']}). "
           "If that's the wrong person, quit, sign out of that account in your browser and start again.")
     approver = SignIn("approver (e.g. Test Approver)", os.environ.get("APPROVER_LOGIN_HINT"))
+    masker = PiiMasker.from_env()
+    print("PII masking: " + (f"on ({masker.endpoint})" if masker.enabled else "off"))
     while True:
         message = input("\nYou: ").strip()
         if message.lower() in {"quit", "exit", ""}:
             return
-        wf = build_leave_workflow(employee, approver).build()      # one built workflow per request
+        wf = build_leave_workflow(employee, approver, masker).build()      # one built workflow per request
         # One trace per request, covering both runs: before the approval pause and after the answer.
         with span("leave_request", **{"hr.employee_id": me["employee_id"]}):
             result = await wf.run(message)
