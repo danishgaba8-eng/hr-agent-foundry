@@ -126,7 +126,7 @@ def build_leave_workflow(employee: HrTools, approver_sign_in: SignIn):
         card = approval_card(me, check)
         if not passes_policy(check):
             failed = "; ".join(f"{c['rule']} ({c['policy']})" for c in failed_checks(check))
-            return await explain_refusal(card + f"\nFailed checks: {failed}")
+            return card + "\n\n" + await explain_refusal(card + f"\nFailed checks: {failed}")
 
         # The gate: the workflow stops here until a person answers. No model can skip or answer it.
         answer = await ctx.request_info({"card": card, "approver_id": check["approver_id"]},
@@ -148,6 +148,9 @@ async def main() -> None:
     load_env()
     print("Northgate HR leave workflow. Describe the leave you want, or 'quit'.")
     employee = SignIn("employee (e.g. Danish)", os.environ.get("EMPLOYEE_LOGIN_HINT")).hr_tools()
+    me = unwrap(await employee.call("whoami"))
+    print(f"Signed in as {me['full_name']} ({me['employee_id']}, {me['role_in_system']}). "
+          "If that's the wrong person, quit, sign out of that account in your browser and start again.")
     approver = SignIn("approver (e.g. Test Approver)", os.environ.get("APPROVER_LOGIN_HINT"))
     while True:
         message = input("\nYou: ").strip()
