@@ -90,28 +90,31 @@ def build_leave_workflow(employee: HrTools, approver_sign_in: SignIn):
     letter = Agent(client=chat, name="leave_letter", instructions=LETTER_INSTRUCTIONS)
 
     # @step results are kept, so when the workflow resumes after the approval pause these don't run again.
-    @step
+    # The steps use objects captured from this function (agents, sign-ins), so each one gets an explicit name
+    # and replay key: that is how Agent Framework recognises the same step when it resumes.
+    @step(name="read_request", replay_key=lambda message: "read_request")
     async def read_request(message: str) -> str:
         return (await intake.run(message)).text
 
-    @step
+    @step(name="who_is_asking", replay_key=lambda: "who_is_asking")
     async def who_is_asking() -> dict:
         return unwrap(await employee.call("whoami"))
 
-    @step
+    @step(name="check_policy",
+          replay_key=lambda start_date, working_days, leave_type: f"check_policy:{start_date}:{working_days}:{leave_type}")
     async def check_policy(start_date: str, working_days: int, leave_type: str) -> dict:
         return unwrap(await employee.call("check_leave_request", {
             "start_date": start_date, "working_days": working_days, "leave_type": leave_type}))
 
-    @step
+    @step(name="explain_refusal", replay_key=lambda card: "explain_refusal")
     async def explain_refusal(card: str) -> str:
         return (await explainer.run(card)).text
 
-    @step
+    @step(name="who_is_approving", replay_key=lambda: "who_is_approving")
     async def who_is_approving() -> dict:
         return unwrap(await approver_sign_in.hr_tools().call("whoami"))
 
-    @step
+    @step(name="write_confirmation", replay_key=lambda details: "write_confirmation")
     async def write_confirmation(details: str) -> str:
         return (await letter.run(details)).text
 
