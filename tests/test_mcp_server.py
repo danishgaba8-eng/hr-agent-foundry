@@ -71,6 +71,12 @@ def test_caller_comes_from_the_token(client):
     assert call(client, "leave_summary", bearer=token("preferred_username", DANISH))["data"]["available_to_request_days"] == 16
 
 
+def test_contact_details_never_reach_the_model(client):
+    for name, args in [("whoami", {}), ("leave_summary", {}), ("team_leave", {})]:
+        body = json.dumps(call(client, name, args, bearer=token("preferred_username", DANISH)))
+        assert "@" not in body and '"email"' not in body, name
+
+
 def test_employee_is_denied_budget_but_hr_director_is_not(client):
     denied = call(client, "budget_variance", bearer=token("preferred_username", DANISH))
     assert denied["status"] == "denied" and "HR-POL-12" in denied["reason"]
