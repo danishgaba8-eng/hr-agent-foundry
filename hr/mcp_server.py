@@ -85,6 +85,19 @@ def _clean_args(args: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in args.items() if v is not None and v != ""}
 
 
+# Contact details the agent never needs. Dropped before results reach the model, so it can't repeat them
+# (and the guardrail's PII filter on output has nothing to block).
+_HIDDEN_FIELDS = {"email", "phone", "mobile", "personal_email", "emirates_id", "passport_number", "iban"}
+
+
+def _redact(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _redact(v) for k, v in value.items() if k.lower() not in _HIDDEN_FIELDS}
+    if isinstance(value, list):
+        return [_redact(v) for v in value]
+    return value
+
+
 def build_server(runner: ToolRunner, authenticator: Authenticator) -> MCPServer:
     mcp = MCPServer(name="northgate-hr", title="Northgate HR tools", version="0.2.0", instructions=INSTRUCTIONS)
 
@@ -99,7 +112,7 @@ def build_server(runner: ToolRunner, authenticator: Authenticator) -> MCPServer:
         except AuthError as e:
             return {"status": "sign_in_required", "message": e.detail}
         try:
-            return {"status": "ok", "data": runner.run(email, tool, _clean_args(args))}
+            return {"status": "ok", "data": _redact(runner.run(email, tool, _clean_args(args)))}
         except (AccessDenied, UnknownUser) as e:
             return {"status": "denied", "reason": str(e)}
         except ValueError as e:
