@@ -4,7 +4,7 @@ name: mcp-image
 on:
   push:
     branches: [main]
-    paths: ["hr/**", "data/**", "pyproject.toml", "Dockerfile", ".dockerignore", ".github/workflows/mcp-image.yml"]
+    paths: ["hr/**", "procurement/**", "data/**", "pyproject.toml", "Dockerfile", ".dockerignore", ".github/workflows/mcp-image.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -38,3 +38,9 @@ jobs:
             -H 'Accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | grep -q check_leave_request
           docker exec mcp sh -c 'test ! -e /app/data/hr_compensation.csv'
+          docker run -d --name procurement -p 8001:8000 --entrypoint /app/.venv/bin/python \
+            -e AUTH_MODE=off ${{ steps.name.outputs.image }}:${{ github.sha }} -m procurement.mcp_server
+          for i in $(seq 1 20); do curl -fs localhost:8001/health && break; sleep 1; done
+          curl -fs -X POST localhost:8001/mcp -H 'Content-Type: application/json' \
+            -H 'Accept: application/json, text/event-stream' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | grep -q rank_suppliers
