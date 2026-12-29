@@ -3,8 +3,9 @@
 The receipt model needs no LLM: it returns typed fields (merchant, dates, total and currency) with a confidence
 for each. Hotel folios come back as docType "receipt.hotel" with ArrivalDate and DepartureDate.
 
-Each result is saved to data/receipts/extracted/<file>.json, so a second run costs nothing and the tests use the
-service's real output. --refresh reads the receipts again.
+Each result is saved to data/receipts/extracted/<file>.json, so a second run doesn't call the service again.
+--refresh reads the receipts again. The tests don't use these files: they check the mapping on a small example in the
+same shape.
 
 Dates on UAE and UK receipts are day/month/year, so the request asks for the en-GB locale: without it,
 10/11/2026 can come back as 11 October instead of 10 November.
