@@ -143,3 +143,15 @@ def test_bad_arguments_are_rejected(client):
     r = call(client, "check_leave_request", {"start_date": "2027-03-08", "working_days": 5, "employee_id": "EMP-0001"},
              bearer=token("preferred_username", DANISH))
     assert r["status"] == "denied"
+
+
+def test_unreachable_signing_keys_are_not_a_bad_token(runner):
+    """Right after a cold start the keys may not be reachable: answer 503 (try again), not 401 (sign in again)."""
+    import jwt
+
+    def unreachable(_token):
+        raise jwt.PyJWKClientConnectionError("timed out")
+
+    auth = Authenticator("entra", "tenant", "client", key_resolver=unreachable)
+    with TestClient(build_app(runner, auth)) as c:
+        assert c.post("/mcp", headers={"Authorization": "Bearer x.y.z"}, json={}).status_code == 503

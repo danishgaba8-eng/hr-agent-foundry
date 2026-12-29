@@ -87,7 +87,7 @@ def web():
         reply = replies.pop(0)
         return reply if isinstance(reply, httpx2.Response) else httpx2.Response(200, json=reply)
 
-    agent = FoundryAgent("https://f.example.com/api/projects/p", "hr-assistant-a2a", httpx2.MockTransport(foundry))
+    agent = FoundryAgent("https://f.example.com/api/projects/p", "hr-assistant-a2a", httpx2.MockTransport(foundry), retry_seconds=0)
     with TestClient(build_app(FakeSignIn(), agent, BASE), base_url=BASE, follow_redirects=False) as client:
         yield client, calls, replies
 
@@ -173,3 +173,14 @@ def test_page_and_safety_headers(web):
     page = client.get("/")
     assert "Sign in with Microsoft" in page.text and "script-src 'self'" in page.headers["content-security-policy"]
     assert client.get("/static/app.js").headers["content-type"].startswith("text/javascript")
+
+
+def test_a_waking_tool_server_gets_one_more_try(web):
+    client, calls, replies = web
+    sign_in(client)
+    waking = httpx2.Response(400, json={"error": {"code": "tool_user_error"}})
+    replies += [waking, {"id": "r1", "output": [message("16 days")]}, waking, waking]
+    assert client.post("/api/chat", json={"message": "a"}, headers=POST).json()["text"] == "16 days"
+    assert len(calls) == 2
+    assert "didn't answer" in client.post("/api/chat", json={"message": "b"}, headers=POST).text
+    assert len(calls) == 4
