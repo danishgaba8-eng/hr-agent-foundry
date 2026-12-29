@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Northgate HR assistant</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>Northgate HR assistant</h1>
+  <div id="person" hidden>
+    <span id="who"></span>
+    <button id="new" type="button" class="quiet">New chat</button>
+    <button id="signout" type="button" class="quiet">Sign out</button>
+  </div>
+</header>
+
+<main id="signin" hidden>
+  <h2>Ask about leave, policies and your HR record</h2>
+  <p>Sign in with your work account. You only see what your role allows.</p>
+  <p id="failed" class="problem" role="alert" hidden>Sign-in didn't finish. Try again.</p>
+  <a class="button" href="/login">Sign in with Microsoft</a>
+</main>
+
+<main id="chat" hidden>
+  <div id="messages" aria-live="polite">
+    <div id="starters">
+      <h2>What do you need?</h2>
+      <button type="button">Who am I and what can I see?</button>
+      <button type="button">How much annual leave can I still request?</button>
+      <button type="button">How many days' notice do I need for two weeks of leave?</button>
+      <button type="button">Are IT contractors over budget, and which suppliers do we spend the most with on professional services?</button>
+    </div>
+  </div>
+  <form id="ask">
+    <label for="question" class="hidden">Your question</label>
+    <textarea id="question" rows="2" maxlength="4000" placeholder="Ask a question" required></textarea>
+    <button id="send">Send</button>
+  </form>
+  <p class="note">Demo with generated data. Check important answers against the policy.</p>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
