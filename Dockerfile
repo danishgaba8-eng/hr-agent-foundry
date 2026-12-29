@@ -10,6 +10,8 @@ COPY pyproject.toml ./
 RUN uv sync --no-dev --no-install-project
 
 COPY hr ./hr
+# Lab 15: read-only procurement tools, started as a second Container App with "-m procurement.mcp_server".
+COPY procurement ./procurement
 # Synthetic HR data for DATA_BACKEND=local. .dockerignore keeps hr_compensation.csv out of the image.
 COPY data ./data
 
