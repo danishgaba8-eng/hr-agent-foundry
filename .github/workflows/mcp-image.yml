@@ -44,3 +44,10 @@ jobs:
           curl -fs -X POST localhost:8001/mcp -H 'Content-Type: application/json' \
             -H 'Accept: application/json, text/event-stream' \
             -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | grep -q rank_suppliers
+          docker run -d --name web -p 8002:8000 --entrypoint /app/.venv/bin/python \
+            -e WEB_HOST=0.0.0.0 -e WEB_PORT=8000 -e ENTRA_TENANT_ID=t -e WEB_CLIENT_ID=c -e WEB_CLIENT_SECRET=s \
+            -e FOUNDRY_PROJECT_ENDPOINT=https://example.com/api/projects/p \
+            ${{ steps.name.outputs.image }}:${{ github.sha }} -m hr.web.app
+          for i in $(seq 1 20); do curl -fs localhost:8002/health && break; sleep 1; done
+          curl -fs localhost:8002/ | grep -q "Sign in with Microsoft"
+          docker exec web /app/.venv/bin/python -c "import msal"
