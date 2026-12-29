@@ -78,8 +78,12 @@ class _AuthMiddleware:
             try:
                 self.auth.email(token)
             except AuthError as e:
-                resp = JSONResponse({"error": "unauthorized", "detail": e.detail}, status_code=e.status,
-                                    headers={"WWW-Authenticate": 'Bearer error="invalid_token"'})
+                log.warning("token refused: %s %s", e.status, e.detail)      # the reason, never the token
+                busy = e.status == 503
+                resp = JSONResponse({"error": "unavailable" if busy else "unauthorized", "detail": e.detail},
+                                    status_code=e.status,
+                                    headers={"Retry-After": "3"} if busy
+                                    else {"WWW-Authenticate": 'Bearer error="invalid_token"'})
                 return await resp(scope, receive, send)
         await self.app(scope, receive, send)
 
@@ -247,4 +251,5 @@ if __name__ == "__main__":
     import uvicorn
 
     logging.basicConfig(level=logging.INFO)
-    uvicorn.run(app_from_settings(), host="0.0.0.0", port=int(os.environ.get("PORT", "8000")))
+    # No access log: the API gateway can pass its subscription key in the address, and that must not be logged.
+    uvicorn.run(app_from_settings(), host="0.0.0.0", port=int(os.environ.get("PORT", "8000")), access_log=False)
