@@ -5,6 +5,7 @@ import logging
 import re
 from typing import Any, Optional
 
+import anyio
 import httpx2
 
 log = logging.getLogger("hr.web")
@@ -12,13 +13,14 @@ _ID = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
 
 
 class AgentError(Exception):
-    def __init__(self, status: int, message: str):
+    def __init__(self, status: int, message: str, code: str = ""):
         super().__init__(message)
-        self.status, self.message = status, message
+        self.status, self.message, self.code = status, message, code
 
 
 class FoundryAgent:
-    def __init__(self, project_endpoint: str, agent: str, transport: Any = None):
+    def __init__(self, project_endpoint: str, agent: str, transport: Any = None, retry_seconds: float = 4):
+        self.retry_seconds = retry_seconds
         self.project = project_endpoint.rstrip("/")
         self.url = f"{self.project}/agents/{agent}/endpoint/protocols/openai/responses"
         # The first question after a quiet spell wakes the tool servers, which can take over a minute.
@@ -28,6 +30,18 @@ class FoundryAgent:
         await self.http.aclose()
 
     async def ask(self, token: str, question: str, previous: Optional[str] = None) -> dict:
+        """One question. If a tool server was still waking up, wait a moment and ask once more.
+        Asking twice is safe: every tool only reads."""
+        try:
+            return await self._ask(token, question, previous)
+        except AgentError as e:
+            if e.code != "tool_user_error":
+                raise
+            log.info("tool error, asking once more")
+            await anyio.sleep(self.retry_seconds)
+            return await self._ask(token, question, previous)
+
+    async def _ask(self, token: str, question: str, previous: Optional[str]) -> dict:
         body: dict[str, Any] = {"input": question, "store": True}
         if previous:
             body["previous_response_id"] = previous
@@ -69,6 +83,8 @@ def _error(r: Any) -> AgentError:
     log.warning("foundry error status=%s code=%s", r.status_code, code)
     if r.status_code == 400 and "content" in code.lower():
         return AgentError(400, "The safety filter blocked this message or its answer. Try asking in another way.")
+    if code == "tool_user_error":
+        return AgentError(502, "One of the HR tools didn't answer. Wait a few seconds and ask again.", code)
     messages = {
         401: "Your sign-in has expired. Sign out and sign in again.",
         403: "Your account isn't allowed to use this agent. It needs the Foundry Agent Consumer role on the project.",
