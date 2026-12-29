@@ -52,6 +52,8 @@ class Authenticator:
             )
         except jwt.ExpiredSignatureError:
             raise AuthError(401, "Token expired: get a new one")
+        except jwt.PyJWKClientConnectionError:       # Entra's signing keys couldn't be fetched: not the token's fault
+            raise AuthError(503, "Sign-in check is unavailable: try again")
         except jwt.PyJWTError as e:
             raise AuthError(401, f"Invalid token: {e}")
         for c in EMAIL_CLAIMS:
